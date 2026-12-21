@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Amigo Secreto</title>
+  <link rel="stylesheet" href="index.css">
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet">
+</head>
+
+<body>
+  <header>
+    <h1>Amigo Secreto PaesCarrilho</h1>
+  </header>
+
+  <main>
+    <div id="loader" class="hidden">
+      <div class="loader-background">
+        <i class="fas fa-spinner fa-spin custom-spinner"></i>
+      </div>
+    </div>
+    <div class="input-container">
+      <input type="text" id="nome" placeholder="Nome" required>
+      <input type="email" id="email" placeholder="Email" required>
+      <button id="add">
+        <i class="fas fa-plus"></i>
+      </button>
+    </div>
+
+    <ul id="lista"></ul>
+  </main>
+
+  <footer>
+    <button id="sortear" disabled>Sortear</button>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+
+</html>

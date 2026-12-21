@@ -1,0 +1,419 @@
+const tela = document.getElementById('tela');
+const topo = document.getElementById('topo');
+const aviso = document.getElementById('aviso');
+
+let meuEmail = null;
+let navegacao = 0; // muda a cada troca de tela; respostas antigas são descartadas
+let relogioAviso;
+
+// ---------- Base ----------
+
+const ICONES = {
+  presente: ['M4 8h16a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z', 'M12 8v13', 'M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7', 'M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5'],
+  mais: ['M5 12h14', 'M12 5v14'],
+  x: ['M18 6 6 18', 'm6 6 12 12'],
+  bilhete: ['M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z', 'M13 5v2', 'M13 17v2', 'M13 11v2'],
+  enviar: ['M12 2v13', 'm16 6-4-4-4 4', 'M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8'],
+  sortear: ['m18 14 4 4-4 4', 'm18 2 4 4-4 4', 'M2 18h1.973a4 4 0 0 0 3.300-1.700l5.454-8.600a4 4 0 0 1 3.300-1.700H22', 'M2 6h1.972a4 4 0 0 1 3.600 2.200', 'M22 18h-6.041a4 4 0 0 1-3.300-1.800l-.359-.450'],
+  certo: ['M20 6 9 17l-5-5'],
+};
+
+function icone(nome) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  const atributos = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' };
+  for (const [k, v] of Object.entries(atributos)) svg.setAttribute(k, v);
+  for (const d of ICONES[nome]) {
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+// Textos entram sempre como texto puro, nunca como HTML.
+function el(tag, props = {}, ...filhos) {
+  const no = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith('on')) no.addEventListener(k.slice(2), v);
+    else if (k === 'class') no.className = v;
+    else if (typeof v === 'boolean') no.toggleAttribute(k, v);
+    else if (v != null) no.setAttribute(k, v);
+  }
+  no.append(...filhos.flat().filter((f) => f != null && f !== false));
+  return no;
+}
+
+async function api(metodo, rota, corpo) {
+  let resposta;
+  try {
+    resposta = await fetch(`/api${rota}`, {
+      method: metodo,
+      headers: corpo ? { 'Content-Type': 'application/json' } : {},
+      body: corpo ? JSON.stringify(corpo) : undefined,
+    });
+  } catch {
+    throw new Error('Sem conexão. Confira a internet e tente de novo.');
+  }
+  const dados = await resposta.json().catch(() => ({}));
+  if (!resposta.ok) {
+    if (resposta.status === 401) { meuEmail = null; desenharTopo(); }
+    throw Object.assign(new Error(dados.erro || 'Algo deu errado. Tente de novo.'), { status: resposta.status });
+  }
+  return dados;
+}
+
+function avisar(texto) {
+  clearTimeout(relogioAviso);
+  aviso.textContent = texto;
+  relogioAviso = setTimeout(() => { aviso.textContent = ''; }, 5000);
+}
+
+function mostrar(titulo, larga, ...conteudo) {
+  document.title = titulo ? `${titulo} | Amigo Secreto` : 'Amigo Secreto';
+  tela.className = larga ? 'larga' : '';
+  tela.replaceChildren(...conteudo.flat().filter(Boolean));
+}
+
+function ir(caminho, trocar = false) {
+  history[trocar ? 'replaceState' : 'pushState'](null, '', caminho);
+  return abrir(true);
+}
+
+// O que a pessoa estava fazendo quando pedimos o código. Fica na aba para
+// sobreviver se o celular recarregar a página ao voltar do app de email.
+const pendente = {
+  ler() { try { return JSON.parse(sessionStorage.getItem('pendente')); } catch { return null; } },
+  gravar(valor) { sessionStorage.setItem('pendente', JSON.stringify(valor)); },
+  limpar() { sessionStorage.removeItem('pendente'); },
+};
+
+// ---------- Peças ----------
+
+function desenharTopo() {
+  topo.replaceChildren(
+    el('a', { class: 'marca', href: '/' }, icone('presente'), 'Amigo Secreto'),
+    meuEmail
+      ? el('div', { class: 'conta' }, el('span', { title: meuEmail }, meuEmail), el('button', { class: 'link', type: 'button', onclick: sair }, 'Sair'))
+      : el('a', { class: 'link marca', href: `/entrar?volta=${encodeURIComponent(location.pathname)}` }, 'Entrar')
+  );
+}
+
+async function sair() {
+  try {
+    await api('POST', '/sair');
+    meuEmail = null;
+    await abrir();
+  } catch (erro) { avisar(erro.message); }
+}
+
+const cabecalho = (titulo, texto) => el('div', { class: 'pilha' }, el('h1', {}, titulo), texto && el('p', {}, texto));
+
+const campo = (rotulo, nome, props) =>
+  el('div', { class: 'campo' }, el('label', { for: nome }, rotulo), el('input', { id: nome, name: nome, required: true, ...props }));
+
+const campoEmail = () =>
+  meuEmail ? null : campo('Seu email', 'email', { type: 'email', autocomplete: 'email', inputmode: 'email', maxlength: 254 });
+
+function formulario(conteudo, textoBotao, aoEnviar) {
+  const erro = el('p', { class: 'erro', role: 'alert' });
+  const botao = el('button', { class: 'botao' }, textoBotao);
+  const form = el('form', { class: 'pilha-campos' }, conteudo, erro, botao);
+  form.addEventListener('submit', async (evento) => {
+    evento.preventDefault();
+    erro.textContent = '';
+    botao.disabled = true;
+    try {
+      await aoEnviar(Object.fromEntries(new FormData(form)));
+    } catch (e) {
+      erro.textContent = e.message;
+    } finally {
+      botao.disabled = false;
+    }
+  });
+  return form;
+}
+
+function preencher(form, dados = {}) {
+  for (const [nome, valor] of Object.entries(dados)) {
+    const entrada = form.elements[nome];
+    if (entrada?.type === 'checkbox') entrada.checked = Boolean(valor);
+    else if (entrada) entrada.value = valor;
+  }
+}
+
+function confirmar(titulo, texto, acao) {
+  return new Promise((resolver) => {
+    const dialogo = el('dialog', { 'aria-labelledby': 'dialogo-titulo' },
+      el('form', { method: 'dialog' },
+        el('h2', { id: 'dialogo-titulo' }, titulo),
+        el('p', {}, texto),
+        el('button', { class: 'botao', value: 'sim' }, acao),
+        el('button', { class: 'botao leve', value: '' }, 'Voltar')));
+    dialogo.addEventListener('close', () => { dialogo.remove(); resolver(dialogo.returnValue === 'sim'); });
+    document.body.append(dialogo);
+    dialogo.showModal();
+  });
+}
+
+const contar = (n) => (n === 1 ? '1 participante' : `${n} participantes`);
+
+const bilhete = (s) =>
+  el('li', {}, el('a', { class: 'bilhete', href: `/s/${s.id}` },
+    el('div', { class: 'dados' }, el('strong', {}, s.nome), el('span', {}, `por ${s.organizador}`), el('span', { class: 'quantos' }, contar(s.participantes))),
+    el('div', { class: 'canhoto' }, 'Sorteio', el('b', {}, s.id))));
+
+// ---------- Validação de email ----------
+
+async function executar(acao) {
+  if (acao.tipo === 'criar') {
+    const sorteio = await api('POST', '/sorteios', acao.dados);
+    await ir(`/s/${sorteio.id}`, true);
+    avisar('Sorteio criado. Agora mande o link para o grupo.');
+  } else if (acao.tipo === 'participar') {
+    await api('POST', `/sorteios/${acao.id}/participantes`, acao.dados);
+    await ir(`/s/${acao.id}`, true);
+    avisar('Pronto, você está no sorteio!');
+  } else {
+    await ir(acao.volta || '/', true);
+  }
+}
+
+async function validarEFazer(email, acao) {
+  if (meuEmail) return executar(acao);
+  await api('POST', '/codigo', { email });
+  pendente.gravar({ email: email.trim(), acao, origem: location.pathname + location.search });
+  await ir('/codigo');
+}
+
+function telaCodigo() {
+  const espera = pendente.ler();
+  if (!espera?.email) return ir('/', true);
+
+  const form = formulario(
+    campo('Código de 6 números', 'codigo', { class: 'codigo', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 7, pattern: '\\s*\\d{3}\\s?\\d{3}\\s*', title: '6 números' }),
+    'Confirmar',
+    async ({ codigo }) => {
+      meuEmail = (await api('POST', '/entrar', { email: espera.email, codigo })).email;
+      try {
+        await executar(espera.acao);
+        pendente.limpar();
+      } catch (erro) {
+        // Email validado, mas a ação falhou (ex.: nome repetido): volta ao formulário preenchido.
+        pendente.gravar({ rascunho: espera.acao.dados, origem: espera.origem });
+        await ir(espera.origem, true);
+        avisar(erro.message);
+      }
+    });
+
+  const outro = el('button', { class: 'botao leve', type: 'button' }, 'Enviar outro código');
+  outro.addEventListener('click', async () => {
+    outro.disabled = true;
+    try {
+      await api('POST', '/codigo', { email: espera.email });
+      avisar('Enviamos um novo código. O anterior não vale mais.');
+    } catch (erro) { avisar(erro.message); }
+    setTimeout(() => { outro.disabled = false; }, 20000);
+  });
+
+  mostrar('Digite o código', false,
+    cabecalho('Digite o código', `Enviamos 6 números para ${espera.email}. O código vale por 10 minutos. Se não achar, olhe no spam.`),
+    el('div', { class: 'pilha' }, form, outro, el('a', { class: 'botao leve', href: espera.origem }, 'Corrigir o email')));
+  form.elements.codigo.focus();
+}
+
+function telaEntrar() {
+  const pedido = new URLSearchParams(location.search).get('volta') || '/';
+  const volta = /^\/(criar|s\/[A-Za-z0-9]+)?$/.test(pedido) ? pedido : '/';
+  if (meuEmail) return ir(volta, true);
+  mostrar('Entrar', false,
+    cabecalho('Entrar', 'Use o email que você cadastrou no sorteio. Não precisa de senha.'),
+    formulario(campoEmail(), 'Validar email', ({ email }) => validarEFazer(email, { tipo: 'entrar', volta })));
+}
+
+function usarRascunho(form) {
+  const espera = pendente.ler();
+  if (espera?.origem !== location.pathname) return;
+  preencher(form, espera.rascunho || { ...espera.acao?.dados, email: espera.email });
+}
+
+// ---------- Telas ----------
+
+async function telaInicio(vez) {
+  const { abertos, feitos } = await api('GET', '/sorteios');
+  if (vez !== navegacao) return;
+  const botaoCriar = () => el('a', { class: 'botao', href: '/criar' }, icone('mais'), 'Criar sorteio');
+
+  mostrar('', true,
+    el('div', { class: 'pilha chamada' },
+      el('h1', {}, 'Quem você vai tirar este ano?'),
+      el('p', {}, 'Entre em um sorteio da lista ou crie o seu. O resultado chega por email.'),
+      abertos.length > 0 && botaoCriar()),
+    el('div', { class: 'pilha-campos' },
+      abertos.length
+        ? el('section', { class: 'pilha' }, el('h2', {}, 'Sorteios abertos'), el('ul', { class: 'pilha' }, abertos.map(bilhete)))
+        : el('section', { class: 'vazio' }, icone('bilhete'), el('h2', {}, 'Nenhum sorteio aberto'),
+            el('p', { class: 'discreto' }, 'Crie o primeiro e mande o link para o grupo.'), botaoCriar()),
+      feitos.length > 0 && el('section', { class: 'pilha' }, el('h2', {}, 'Seus sorteios já feitos'), el('ul', { class: 'pilha' }, feitos.map(bilhete)))));
+}
+
+function telaCriar() {
+  const form = formulario(
+    [
+      campo('Nome do sorteio', 'nome', { maxlength: 60, autocomplete: 'off', placeholder: 'Ex.: Família Silva' }),
+      campo('Seu nome', 'seuNome', { maxlength: 40, autocomplete: 'name' }),
+      campoEmail(),
+      el('label', { class: 'marcar' }, el('input', { type: 'checkbox', name: 'participar', checked: true }), 'Também vou participar'),
+    ].filter(Boolean),
+    meuEmail ? 'Criar sorteio' : 'Validar email',
+    ({ email, nome, seuNome, participar }) =>
+      validarEFazer(email, { tipo: 'criar', dados: { nome, seuNome, participar: Boolean(participar) } }));
+  mostrar('Criar sorteio', false, cabecalho('Criar sorteio', 'Você será a pessoa responsável por sortear.'), form);
+  usarRascunho(form);
+}
+
+async function compartilhar(s) {
+  const url = `${location.origin}/s/${s.id}`;
+  if (navigator.share) {
+    try { return await navigator.share({ title: s.nome, text: `Entre no amigo secreto ${s.nome}:`, url }); }
+    catch (erro) { if (erro.name === 'AbortError') return; }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    avisar('Link copiado.');
+  } catch {
+    avisar(url);
+  }
+}
+
+const ENVIO = { pendente: 'Aguardando envio', enviado: 'Enviado', falhou: 'Não foi enviado' };
+
+function listaPessoas(s, agir) {
+  const feito = s.status === 'sorteado';
+  return el('ul', { class: 'pessoas' }, s.participantes.map((p) => {
+    const falhou = p.envio === 'falhou';
+    const detalhe = feito && p.envio ? (falhou ? `${ENVIO.falhou} para ${p.email}` : ENVIO[p.envio]) : p.email;
+    const remover = () => agir(
+      p.eu ? 'Sair do sorteio?' : `Remover ${p.nome}?`,
+      p.eu ? 'Você pode entrar de novo enquanto o sorteio estiver aberto.' : 'A pessoa pode entrar de novo pelo link enquanto o sorteio estiver aberto.',
+      p.eu ? 'Sair do sorteio' : 'Remover',
+      () => api('DELETE', `/sorteios/${s.id}/participantes/${p.id}`));
+    return el('li', {},
+      el('div', {}, el('strong', {}, p.eu ? `${p.nome} (você)` : p.nome), detalhe && el('small', { class: falhou ? 'falhou' : '' }, detalhe)),
+      feito
+        ? p.envio === 'enviado' && icone('certo')
+        : (s.souResponsavel || p.eu) && el('button', { class: 'icone', type: 'button', 'aria-label': p.eu ? 'Sair do sorteio' : `Remover ${p.nome}`, onclick: remover }, icone('x')));
+  }));
+}
+
+async function telaSorteio(vez, id) {
+  let s;
+  try {
+    s = await api('GET', `/sorteios/${encodeURIComponent(id)}`);
+  } catch (erro) {
+    if (erro.status !== 404) throw erro;
+    if (vez !== navegacao) return;
+    return mostrar('Sorteio não encontrado', false, cabecalho('Sorteio não encontrado', 'Confira o link. O sorteio também pode ter sido cancelado.'), el('a', { class: 'botao', href: '/' }, 'Ver sorteios abertos'));
+  }
+  if (vez === navegacao) desenharSorteio(s, vez);
+}
+
+function desenharSorteio(s, vez) {
+  const feito = s.status === 'sorteado';
+  const total = s.participantes.length;
+
+  const agir = async (titulo, texto, acao, fazer) => {
+    if (!(await confirmar(titulo, texto, acao))) return;
+    try {
+      const novo = await fazer();
+      if (vez === navegacao && novo?.id) desenharSorteio(novo, vez);
+    } catch (erro) { avisar(erro.message); }
+  };
+
+  const faixa = el('div', { class: 'faixa' },
+    el('div', {}, feito ? 'Sorteado' : 'Sorteio aberto', el('b', {}, s.id)),
+    !feito && el('button', { type: 'button', onclick: () => compartilhar(s) }, icone('enviar'), 'Enviar link'));
+
+  const pessoas = el('section', { class: 'pilha' }, el('h2', {}, feito && s.souResponsavel ? 'Emails' : contar(total)),
+    total ? listaPessoas(s, agir) : el('p', { class: 'discreto' }, 'Ninguém entrou ainda.'));
+
+  if (feito) {
+    const falta = s.participantes.some((p) => p.envio && p.envio !== 'enviado');
+    const reenviar = async (evento) => {
+      evento.currentTarget.disabled = true;
+      try { desenharSorteio(await api('POST', `/sorteios/${s.id}/reenviar`), vez); }
+      catch (erro) { avisar(erro.message); desenharSorteio(s, vez); }
+    };
+    let texto = 'Este sorteio já aconteceu.';
+    if (s.participo) texto = 'O nome de quem você tirou foi enviado para o seu email. Se não achar, olhe no spam.';
+    if (s.souResponsavel) {
+      texto = s.enviando ? 'Enviando os emails. Pode levar alguns segundos.'
+        : falta ? 'Alguns emails não foram enviados. O resultado do sorteio continua o mesmo.'
+        : 'Cada pessoa recebeu só o nome de quem tirou. Nem você vê o resultado.';
+    }
+    mostrar(s.nome, false, cabecalho(s.souResponsavel ? 'Sorteio feito!' : s.nome, texto), faixa, pessoas,
+      s.souResponsavel && falta && !s.enviando && el('button', { class: 'botao', type: 'button', onclick: reenviar }, 'Enviar de novo os que faltam'));
+    if (s.enviando && s.souResponsavel) setTimeout(() => { if (vez === navegacao) telaSorteio(vez, s.id).catch((e) => avisar(e.message)); }, 1500);
+    return;
+  }
+
+  const entrada = !s.participo && formulario(
+    [el('h2', {}, 'Participar'), campo('Seu nome', 'nome', { maxlength: 40, autocomplete: 'name' }), campoEmail()].filter(Boolean),
+    meuEmail ? 'Entrar no sorteio' : 'Validar email e entrar',
+    ({ nome, email }) => validarEFazer(email, { tipo: 'participar', id: s.id, dados: { nome } }));
+
+  const acoes = s.souResponsavel && el('div', { class: 'pilha' },
+    total < 3 && el('p', {}, `Para sortear, ${3 - total === 1 ? 'falta 1 pessoa' : `faltam ${3 - total} pessoas`}.`),
+    el('button', {
+      class: 'botao', type: 'button', disabled: total < 3,
+      onclick: () => agir('Sortear agora?', `As ${total} pessoas vão receber o resultado por email. Depois disso ninguém mais entra e não dá para refazer.`, 'Sortear e enviar', () => api('POST', `/sorteios/${s.id}/sortear`)),
+    }, icone('sortear'), 'Sortear e enviar emails'),
+    el('button', {
+      class: 'botao leve', type: 'button',
+      onclick: () => agir('Cancelar o sorteio?', 'Ele sai da lista e o link para de funcionar. Não dá para desfazer.', 'Cancelar sorteio', async () => {
+        await api('DELETE', `/sorteios/${s.id}`);
+        await ir('/', true);
+        avisar('Sorteio cancelado.');
+      }),
+    }, 'Cancelar sorteio'));
+
+  const texto = s.souResponsavel ? 'Você é a pessoa responsável.'
+    : s.participo ? `Você está dentro. Quando ${s.organizador} sortear, o resultado chega no seu email.`
+    : `Organizado por ${s.organizador}`;
+  mostrar(s.nome, false, cabecalho(s.nome, texto), faixa,
+    s.souResponsavel ? [pessoas, acoes, entrada] : [entrada, pessoas]);
+  if (entrada) usarRascunho(entrada);
+}
+
+// ---------- Rotas ----------
+
+async function abrir(focar = false) {
+  const vez = ++navegacao;
+  desenharTopo();
+  const caminho = location.pathname;
+  try {
+    if (caminho === '/criar') telaCriar();
+    else if (caminho === '/entrar') await telaEntrar();
+    else if (caminho === '/codigo') await telaCodigo();
+    else if (caminho.startsWith('/s/')) await telaSorteio(vez, caminho.slice(3));
+    else await telaInicio(vez);
+  } catch (erro) {
+    if (vez !== navegacao) return;
+    mostrar('', false, cabecalho('Não deu para carregar', erro.message), el('button', { class: 'botao', type: 'button', onclick: () => abrir() }, 'Tentar de novo'));
+  }
+  if (focar && vez === navegacao) {
+    scrollTo(0, 0);
+    if (!tela.contains(document.activeElement)) tela.focus({ preventScroll: true });
+  }
+}
+
+document.addEventListener('click', (evento) => {
+  const link = evento.target.closest('a[href^="/"]');
+  if (!link || evento.defaultPrevented || evento.button || evento.metaKey || evento.ctrlKey || evento.shiftKey || evento.altKey) return;
+  evento.preventDefault();
+  ir(link.getAttribute('href'));
+});
+addEventListener('popstate', () => abrir(true));
+
+try { meuEmail = (await api('GET', '/eu')).email; } catch { /* a tela mostra o erro ao carregar */ }
+abrir();

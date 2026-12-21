@@ -1,0 +1,8 @@
+_versao-antiga
+credenciais
+design
+backend/data
+backend/test
+.env*
+backend/.env*
+.claude

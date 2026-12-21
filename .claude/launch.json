@@ -1,0 +1,14 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "amigo-secreto-teste",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "-e",
+        "process.env.EMAIL_MODE='console';process.env.PORT='3055';process.env.PASTA_BANCO='memory://';require('./backend/local.js')"
+      ],
+      "port": 3055
+    }
+  ]
+}
