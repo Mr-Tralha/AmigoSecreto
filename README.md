@@ -24,7 +24,7 @@ Não precisa instalar banco: um Postgres embutido grava em `backend/data/`. Com 
 
 ## Publicar em amigosecreto.hioku.com (opcional, para depois)
 
-Publicado, cada pessoa entra pelo link e valida o próprio email.
+Publicado, cada pessoa entra pelo link e valida o próprio email. Quem já entrou pode adicionar outra pessoa com o mesmo email (uma criança, por exemplo); vai um email de resultado para cada uma.
 
 1. **Neon:** o projeto já está criado em São Paulo (`neon.ts`). Copie a `DATABASE_URL` do `.env.local`, gerado por `neon env pull` (é a conexão "pooled"). As tabelas são criadas sozinhas no primeiro acesso.
 2. **Vercel:** crie o projeto a partir desta pasta e cadastre em Settings > Environment Variables:

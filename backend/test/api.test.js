@@ -91,9 +91,9 @@ test('fluxo completo: criar, participar, sortear e enviar', async () => {
 
   const r = await chamar('POST', `/sorteios/${id}/sortear`, {}, dono);
   assert.equal(r.status, 200);
-  assert.ok(['Ana', 'Bia'].includes(r.corpo.tirei.nome));
-  assert.ok(r.corpo.participantes.every((p) => !('tirou_id' in p) && !('tirei' in p)));
-  assert.ok(!('tirei' in (await chamar('GET', `/sorteios/${id}`)).corpo));
+  assert.ok(['Ana', 'Bia'].includes(r.corpo.resultados[0].nome));
+  assert.ok(r.corpo.participantes.every((p) => !('tirou_id' in p) && !('resultados' in p)));
+  assert.deepEqual((await chamar('GET', `/sorteios/${id}`)).corpo.resultados, []);
   const fim = await esperarEnvio(id, dono);
   assert.ok(fim.participantes.every((p) => p.envio === 'enviado'));
   assert.deepEqual(resultados.map((x) => x.email).sort(), ['ana@x.com', 'bia@x.com', 'del@x.com']);
@@ -165,11 +165,33 @@ test('cada pessoa só vê os próprios sorteios; com o link, só o básico', asy
   await conferir([[], [id]]);
 });
 
-test('mínimo de 3 pessoas, sem email ou nome repetido', async () => {
+test('mínimo de 3 pessoas, sem nome repetido nem email repetido sem querer', async () => {
   const { id, dono } = await sorteioCom('Ana');
   assert.equal((await chamar('POST', `/sorteios/${id}/sortear`, {}, dono)).status, 409);
   assert.equal((await chamar('POST', `/sorteios/${id}/participantes`, { nome: 'Outra' }, await entrar('ana@x.com'))).status, 409);
   assert.equal((await chamar('POST', `/sorteios/${id}/participantes`, { nome: 'ANA' }, await entrar('ana2@x.com'))).status, 409);
+});
+
+test('duas pessoas com o mesmo email: um resultado para cada, e só esse email vê os dois', async () => {
+  const { id, dono } = await sorteioCom('Ana', 'Bia');
+  const rota = `/sorteios/${id}/participantes`;
+  const ana = await entrar('ana@x.com');
+  assert.equal((await chamar('POST', rota, { nome: 'ana', outraPessoa: true }, ana)).status, 409);
+  const { status, corpo } = await chamar('POST', rota, { nome: 'Pedro', preferencias: 'Lego', outraPessoa: true }, ana);
+  assert.equal(status, 201);
+  assert.deepEqual(corpo.participantes.filter((p) => p.eu).map((p) => p.nome), ['Ana', 'Pedro']);
+  const pedro = corpo.participantes.find((p) => p.nome === 'Pedro');
+  assert.equal((await chamar('PUT', `${rota}/${pedro.id}/preferencias`, { preferencias: 'Bola' }, ana)).status, 200);
+
+  await chamar('POST', `/sorteios/${id}/sortear`, {}, dono);
+  await esperarEnvio(id, dono);
+  assert.equal(resultados.length, 4);
+  const enviados = resultados.filter((r) => r.email === 'ana@x.com').map((r) => [r.nome, r.tirou]).sort();
+  assert.deepEqual(enviados.map(([nome]) => nome), ['Ana', 'Pedro']);
+  const vistos = (await chamar('GET', `/sorteios/${id}`, null, ana)).corpo.resultados;
+  assert.deepEqual(vistos.map((r) => [r.de, r.nome]).sort(), enviados);
+  const daBia = (await chamar('GET', `/sorteios/${id}`, null, await entrar('bia@x.com'))).corpo.resultados;
+  assert.deepEqual(daBia.map((r) => r.de), ['Bia']);
 });
 
 test('email que falha aparece e pode ser reenviado sem mudar o sorteio nem repetir os outros', async () => {
@@ -263,7 +285,7 @@ test('preferências: só a pessoa, quem organiza e quem tirou veem, no site e no
   const textos = { Del: 'Crush', Ana: 'Gosto <disto>:\nhttps://loja.com/x?a=1&b=2.', Bia: 'Kit Kat' };
   for (const r of resultados) {
     assert.equal(r.preferencias.texto, textos[r.tirou]);
-    const { tirei } = await ver({ Del: dono, Ana: ana, Bia: bia }[r.nome]);
+    const { resultados: [tirei] } = await ver({ Del: dono, Ana: ana, Bia: bia }[r.nome]);
     assert.equal(tirei.nome, r.tirou);
     assert.equal(tirei.preferencias.texto, textos[r.tirou]);
   }
@@ -274,7 +296,7 @@ test('preferências: só a pessoa, quem organiza e quem tirou veem, no site e no
   // Mudou depois do sorteio: quem tirou vê a versão nova.
   await chamar('PUT', `${rota}/${pAna.id}/preferencias`, { preferencias: 'Mudei' }, ana);
   const quem = resultados.find((r) => r.tirou === 'Ana').nome;
-  assert.equal((await ver({ Del: dono, Bia: bia }[quem])).tirei.preferencias.texto, 'Mudei');
+  assert.equal((await ver({ Del: dono, Bia: bia }[quem])).resultados[0].preferencias.texto, 'Mudei');
 });
 
 test('links no texto e leitura da página', () => {

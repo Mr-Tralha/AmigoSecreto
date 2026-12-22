@@ -18,11 +18,12 @@ const TABELAS = `
     nome TEXT NOT NULL,
     email TEXT NOT NULL,
     tirou_id INTEGER REFERENCES participantes(id),
-    envio TEXT CHECK (envio IN ('pendente', 'enviado', 'falhou')),
-    UNIQUE (sorteio_id, email)
+    envio TEXT CHECK (envio IN ('pendente', 'enviado', 'falhou'))
   );
   ALTER TABLE participantes ADD COLUMN IF NOT EXISTS preferencias TEXT;
   ALTER TABLE participantes ADD COLUMN IF NOT EXISTS previas JSONB;
+  -- Bancos antigos só aceitavam uma pessoa por email em cada sorteio.
+  ALTER TABLE participantes DROP CONSTRAINT IF EXISTS participantes_sorteio_id_email_key;
 
   CREATE TABLE IF NOT EXISTS codigos (
     email TEXT PRIMARY KEY,

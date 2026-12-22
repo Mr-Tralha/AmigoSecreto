@@ -183,8 +183,8 @@ function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = (
   async function detalhes(id, email) {
     const sorteio = await buscar(consultar, id);
     const pessoas = await consultar('SELECT id, nome, email, envio, tirou_id, preferencias, previas FROM participantes WHERE sorteio_id = $1 ORDER BY id', [sorteio.id]);
-    const eu = email && pessoas.find((p) => p.email === email);
-    const tirei = sorteio.status === 'sorteado' && eu && pessoas.find((p) => p.id === eu.tirou_id);
+    // Várias pessoas podem usar o mesmo email (ex.: uma mãe e o filho).
+    const minhas = email ? pessoas.filter((p) => p.email === email) : [];
     const souResponsavel = Boolean(email) && sorteio.organizador_email === email;
     return {
       id: sorteio.id,
@@ -192,26 +192,30 @@ function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = (
       organizador: sorteio.organizador_nome,
       status: sorteio.status,
       souResponsavel,
-      participo: Boolean(eu),
+      participo: minhas.length > 0,
       total: pessoas.length,
-      // Só a própria pessoa recebe quem ela tirou.
-      ...(tirei && { tirei: { nome: tirei.nome, preferencias: verPreferencias(tirei) } }),
+      // Só quem entrou com o email da pessoa recebe quem ela tirou.
+      resultados: sorteio.status !== 'sorteado' ? [] : minhas.map((p) => {
+        const tirou = pessoas.find((t) => t.id === p.tirou_id);
+        return { de: p.nome, nome: tirou.nome, preferencias: verPreferencias(tirou) };
+      }),
       enviando: sorteio.enviando,
       podeAdicionar: souResponsavel && responsavelAdiciona,
       // Quem só tem o link vê quantas pessoas há, não os nomes. Emails e envio, só quem organiza.
-      participantes: (souResponsavel || eu ? pessoas : []).map((p) => ({
+      participantes: (souResponsavel || minhas.length ? pessoas : []).map((p) => ({
         id: p.id,
         nome: p.nome,
-        eu: p === eu,
-        ...((souResponsavel || p === eu) && { preferencias: verPreferencias(p) }),
+        eu: minhas.includes(p),
+        ...((souResponsavel || minhas.includes(p)) && { preferencias: verPreferencias(p) }),
         ...(souResponsavel && { email: p.email, envio: p.envio }),
       })),
     };
   }
 
-  async function adicionar(q, sorteioId, { nome, email, preferencias, previas }, porOutro = false) {
+  async function adicionar(q, sorteioId, { nome, email, preferencias, previas }, { porOutro = false, outraPessoa = false } = {}) {
     const pessoas = await q('SELECT nome, email FROM participantes WHERE sorteio_id = $1', [sorteioId]);
-    if (pessoas.some((p) => p.email === email)) {
+    // Repetir o email só de propósito, para ninguém entrar duas vezes sem querer.
+    if (!outraPessoa && pessoas.some((p) => p.email === email)) {
       throw new ErroApi(409, porOutro ? 'Este email já está neste sorteio.' : 'Você já está neste sorteio.');
     }
     if (pessoas.some((p) => p.nome.toLocaleLowerCase('pt-BR') === nome.toLocaleLowerCase('pt-BR'))) {
@@ -287,7 +291,7 @@ function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = (
         exigirResponsavel(sorteio, req.email);
         if (!responsavelAdiciona) throw new ErroApi(403, 'Cada pessoa precisa entrar com o próprio email.');
       }
-      await adicionar(q, sorteio.id, { nome, email, ...gostos }, porOutro);
+      await adicionar(q, sorteio.id, { nome, email, ...gostos }, { porOutro, outraPessoa: req.body.outraPessoa === true });
     });
     res.status(201).json(await detalhes(req.params.id, req.email));
   });

@@ -42,7 +42,7 @@ function criarCarteiro({ modo, usuario, senha, baseUrl }) {
       const link = baseUrl && `${baseUrl}/s/${sorteioId}`;
       return enviar({
         to: email,
-        subject: `Seu amigo secreto: ${sorteioNome}`,
+        subject: `${nome}, veja quem você tirou: ${sorteioNome}`,
         text: `Olá, ${nome}! No sorteio ${sorteioNome} (${sorteioId}) você tirou: ${tirou}.${preferencias ? `\n\nPreferências de ${tirou}:\n${preferencias.texto}\n\n` : ' '}Não conte para ninguém.${link ? ` ${link}` : ''}`,
         html: htmlResultado({ nome, tirou, preferencias, sorteioNome, sorteioId, link }),
       });

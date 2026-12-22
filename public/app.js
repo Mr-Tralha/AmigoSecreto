@@ -131,7 +131,7 @@ function verPreferencias({ partes, previas }) {
 
 function editarPreferencias(s, p, aoSalvar) {
   const form = formulario(
-    [el('h2', { id: 'dialogo-titulo' }, p.eu ? 'Suas preferências' : `Preferências de ${p.nome}`), campoPreferencias('Texto ou links', 'editar-preferencias', p.preferencias?.texto)],
+    [el('h2', { id: 'dialogo-titulo' }, p.eu && s.participantes.filter((x) => x.eu).length === 1 ? 'Suas preferências' : `Preferências de ${p.nome}`), campoPreferencias('Texto ou links', 'editar-preferencias', p.preferencias?.texto)],
     'Salvar',
     async ({ preferencias }) => {
       const novo = await api('PUT', `/sorteios/${s.id}/participantes/${p.id}/preferencias`, { preferencias });
@@ -333,21 +333,23 @@ const ENVIO = { pendente: 'Aguardando envio', enviado: 'Enviado', falhou: 'Não 
 
 function listaPessoas(s, agir, aoSalvar) {
   const feito = s.status === 'sorteado';
+  const varias = s.participantes.filter((p) => p.eu).length > 1;
   return el('ul', { class: 'pessoas' }, s.participantes.map((p) => {
     const falhou = p.envio === 'falhou';
     const detalhe = feito && p.envio ? (falhou ? `${ENVIO.falhou} para ${p.email}` : ENVIO[p.envio]) : p.email;
+    const soEu = p.eu && !varias;
     const remover = () => agir(
-      p.eu ? 'Sair do sorteio?' : `Remover ${p.nome}?`,
-      s.podeAdicionar ? 'Você pode adicionar de novo enquanto o sorteio estiver aberto.' : p.eu ? 'Você pode entrar de novo enquanto o sorteio estiver aberto.' : 'A pessoa pode entrar de novo pelo link enquanto o sorteio estiver aberto.',
-      p.eu ? 'Sair do sorteio' : 'Remover',
+      soEu ? 'Sair do sorteio?' : `Remover ${p.nome}?`,
+      s.podeAdicionar ? 'Você pode adicionar de novo enquanto o sorteio estiver aberto.' : p.eu ? 'Dá para entrar de novo enquanto o sorteio estiver aberto.' : 'A pessoa pode entrar de novo pelo link enquanto o sorteio estiver aberto.',
+      soEu ? 'Sair do sorteio' : 'Remover',
       () => api('DELETE', `/sorteios/${s.id}/participantes/${p.id}`));
     return el('li', {},
-      el('div', {}, el('strong', {}, p.eu ? `${p.nome} (você)` : p.nome), detalhe && el('small', { class: falhou ? 'falhou' : '' }, detalhe),
+      el('div', {}, el('strong', {}, p.eu ? `${p.nome} (${varias ? 'seu email' : 'você'})` : p.nome), detalhe && el('small', { class: falhou ? 'falhou' : '' }, detalhe),
         p.preferencias && verPreferencias(p.preferencias),
         (s.souResponsavel || p.eu) && el('button', { class: 'link', type: 'button', 'aria-label': `${p.preferencias ? 'Editar' : 'Adicionar'} preferências de ${p.nome}`, onclick: () => editarPreferencias(s, p, aoSalvar) }, p.preferencias ? 'Editar preferências' : 'Adicionar preferências')),
       feito
         ? p.envio === 'enviado' && icone('certo')
-        : (s.souResponsavel || p.eu) && el('button', { class: 'icone', type: 'button', 'aria-label': p.eu ? 'Sair do sorteio' : `Remover ${p.nome}`, onclick: remover }, icone('x')));
+        : (s.souResponsavel || p.eu) && el('button', { class: 'icone', type: 'button', 'aria-label': soEu ? 'Sair do sorteio' : `Remover ${p.nome}`, onclick: remover }, icone('x')));
   }));
 }
 
@@ -366,6 +368,7 @@ async function telaSorteio(vez, id) {
 function desenharSorteio(s, vez) {
   const feito = s.status === 'sorteado';
   const total = s.total;
+  const varias = s.participantes.filter((p) => p.eu).length > 1; // mais de uma pessoa com o meu email
   const deDentro = s.souResponsavel || s.participo;
 
   const agir = async (titulo, texto, acao, fazer) => {
@@ -392,18 +395,19 @@ function desenharSorteio(s, vez) {
       catch (erro) { avisar(erro.message); desenharSorteio(s, vez); }
     };
     let texto = 'Este sorteio já aconteceu.';
-    if (s.participo) texto = 'O nome de quem você tirou foi enviado para o seu email. Se não achar, olhe no spam ou veja aqui embaixo.';
+    if (varias) texto = 'Enviamos para o seu email um resultado para cada pessoa. Se não achar, olhe no spam ou veja aqui embaixo.';
+    else if (s.participo) texto = 'O nome de quem você tirou foi enviado para o seu email. Se não achar, olhe no spam ou veja aqui embaixo.';
     if (s.souResponsavel) {
       texto = s.enviando ? 'Enviando os emails. Pode levar alguns segundos.'
         : falta ? 'Alguns emails não foram enviados. O resultado do sorteio continua o mesmo.'
         : 'Cada pessoa recebeu o nome e as preferências de quem tirou. Nem você vê o resultado dos outros.';
     }
-    const meu = s.tirei && el('details', { class: 'tirei' },
-      el('summary', {}, 'Ver quem eu tirei'),
-      el('strong', {}, s.tirei.nome),
-      s.tirei.preferencias ? verPreferencias(s.tirei.preferencias) : el('p', { class: 'discreto' }, 'Ainda não informou preferências.'));
+    const meus = s.resultados.map((r) => el('details', { class: 'tirei' },
+      el('summary', {}, varias ? `Ver quem ${r.de} tirou` : 'Ver quem eu tirei'),
+      el('strong', {}, r.nome),
+      r.preferencias ? verPreferencias(r.preferencias) : el('p', { class: 'discreto' }, 'Ainda não informou preferências.')));
     const entrar = !meuEmail && el('a', { class: 'botao', href: `/entrar?volta=/s/${s.id}` }, 'Entrar para ver quem você tirou');
-    mostrar(s.nome, false, cabecalho(s.souResponsavel ? 'Sorteio feito!' : s.nome, texto), faixa, meu, entrar, pessoas,
+    mostrar(s.nome, false, cabecalho(s.souResponsavel ? 'Sorteio feito!' : s.nome, texto), faixa, ...meus, entrar, pessoas,
       s.souResponsavel && falta && !s.enviando && el('button', { class: 'botao', type: 'button', onclick: reenviar }, 'Enviar de novo os que faltam'));
     if (s.enviando && s.souResponsavel) setTimeout(() => { if (vez === navegacao) telaSorteio(vez, s.id).catch((e) => avisar(e.message)); }, 1500);
     return;
@@ -413,11 +417,25 @@ function desenharSorteio(s, vez) {
     [el('h2', {}, 'Adicionar pessoa'), campo('Nome', 'nome', { maxlength: 40, autocomplete: 'off' }), campo('Email', 'email', { type: 'email', autocomplete: 'off', inputmode: 'email', maxlength: 254 }), campoPreferencias('Preferências (opcional)')],
     'Adicionar',
     async ({ nome, email, preferencias }) => {
-      const novo = await api('POST', `/sorteios/${s.id}/participantes`, { nome, email, preferencias });
+      const repetido = s.participantes.find((p) => p.email === email.trim().toLowerCase());
+      if (repetido && !(await confirmar('Usar o mesmo email?', `${repetido.nome} já usa este email. Os dois resultados vão chegar nele.`, 'Adicionar mesmo assim'))) return;
+      const novo = await api('POST', `/sorteios/${s.id}/participantes`, { nome, email, preferencias, outraPessoa: Boolean(repetido) });
       if (vez !== navegacao) return;
       desenharSorteio(novo, vez);
       document.getElementById('nome').focus();
     });
+
+  const outra = s.participo && !s.podeAdicionar && el('details', { class: 'tirei' },
+    el('summary', {}, 'Adicionar outra pessoa com meu email'),
+    formulario(
+      [el('p', { class: 'discreto' }, 'Para quem não tem email, como uma criança. O resultado dela também chega no seu email.'), campo('Nome da pessoa', 'nome', { maxlength: 40, autocomplete: 'off' }), campoPreferencias('Preferências (opcional)')],
+      'Adicionar',
+      async ({ nome, preferencias }) => {
+        const novo = await api('POST', `/sorteios/${s.id}/participantes`, { nome, preferencias, outraPessoa: true });
+        if (vez !== navegacao) return;
+        desenharSorteio(novo, vez);
+        avisar(`${nome.trim()} está no sorteio.`);
+      }));
 
   const entrada = !s.participo && !s.podeAdicionar && formulario(
     [el('h2', {}, 'Participar'), campo('Seu nome', 'nome', { maxlength: 40, autocomplete: 'name' }), campoPreferencias('Suas preferências (opcional)'), campoEmail()].filter(Boolean),
@@ -428,7 +446,7 @@ function desenharSorteio(s, vez) {
     total < 3 && el('p', {}, `Para sortear, ${3 - total === 1 ? 'falta 1 pessoa' : `faltam ${3 - total} pessoas`}.`),
     el('button', {
       class: 'botao', type: 'button', disabled: total < 3,
-      onclick: () => agir('Sortear agora?', `As ${total} pessoas vão receber o resultado por email. Depois disso ninguém mais entra e não dá para refazer.`, 'Sortear e enviar', () => api('POST', `/sorteios/${s.id}/sortear`)),
+      onclick: () => agir('Sortear agora?', `O resultado de cada uma das ${total} pessoas vai por email. Depois disso ninguém mais entra e não dá para refazer.`, 'Sortear e enviar', () => api('POST', `/sorteios/${s.id}/sortear`)),
     }, icone('sortear'), 'Sortear e enviar emails'),
     el('button', {
       class: 'botao leve', type: 'button',
@@ -440,10 +458,10 @@ function desenharSorteio(s, vez) {
     }, 'Cancelar sorteio'));
 
   const texto = s.souResponsavel ? 'Você é a pessoa responsável.'
-    : s.participo ? `Você está dentro. Quando ${s.organizador} sortear, o resultado chega no seu email.`
+    : s.participo ? `Você está dentro. Quando ${s.organizador} sortear, ${varias ? 'os resultados chegam' : 'o resultado chega'} no seu email.`
     : `Organizado por ${s.organizador}`;
   mostrar(s.nome, false, cabecalho(s.nome, texto), faixa,
-    s.souResponsavel ? [adicao, pessoas, acoes, entrada] : [entrada, pessoas]);
+    s.souResponsavel ? [adicao, pessoas, outra, acoes, entrada] : [entrada, pessoas, outra]);
   if (entrada) usarRascunho(entrada);
 }
 
