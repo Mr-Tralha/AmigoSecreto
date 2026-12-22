@@ -26,11 +26,11 @@ Não precisa instalar banco: um Postgres embutido grava em `backend/data/`. Com 
 
 Publicado, cada pessoa entra pelo link e valida o próprio email.
 
-1. **Neon:** crie um projeto na região de São Paulo (`aws-sa-east-1`) e copie a conexão com "Connection pooling" ligado. As tabelas são criadas sozinhas no primeiro acesso.
+1. **Neon:** o projeto já está criado em São Paulo (`neon.ts`). Copie a `DATABASE_URL` do `.env.local`, gerado por `neon env pull` (é a conexão "pooled"). As tabelas são criadas sozinhas no primeiro acesso.
 2. **Vercel:** crie o projeto a partir desta pasta e cadastre em Settings > Environment Variables:
    - `DATABASE_URL`: a conexão do Neon
    - `REMETENTE_EMAIL` e `REMETENTE_SENHA`: os mesmos do `backend/.env`
    - `BASE_URL`: `https://amigosecreto.hioku.com`
 3. **Domínio:** em Settings > Domains, adicione `amigosecreto.hioku.com` e crie no DNS do `hioku.com` o registro que a Vercel mostrar.
 
-Variáveis novas só valem depois de um novo deploy. Nunca publique `backend/.env` nem `credenciais/`.
+Variáveis novas só valem depois de um novo deploy. Nunca publique `backend/.env`, `.env.local` nem `credenciais/`.
