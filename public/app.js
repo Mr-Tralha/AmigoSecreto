@@ -2,6 +2,9 @@ const tela = document.getElementById('tela');
 const topo = document.getElementById('topo');
 const aviso = document.getElementById('aviso');
 
+// No PC (localhost) o link não abre para mais ninguém: quem organiza cadastra as pessoas.
+const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
+
 let meuEmail = null;
 let navegacao = 0; // muda a cada troca de tela; respostas antigas são descartadas
 let relogioAviso;
@@ -112,6 +115,36 @@ const cabecalho = (titulo, texto) => el('div', { class: 'pilha' }, el('h1', {}, 
 const campo = (rotulo, nome, props) =>
   el('div', { class: 'campo' }, el('label', { for: nome }, rotulo), el('input', { id: nome, name: nome, required: true, ...props }));
 
+const campoPreferencias = (rotulo, id = 'preferencias', texto = '') =>
+  el('div', { class: 'campo' }, el('label', { for: id }, rotulo),
+    el('textarea', { id, name: 'preferencias', rows: 3, maxlength: 1000, placeholder: 'Escreva o que gosta ou cole links' }, texto));
+
+const linkFora = (url, props, ...conteudo) => el('a', { href: url, target: '_blank', rel: 'noopener noreferrer', ...props }, ...conteudo);
+
+function verPreferencias({ partes, previas }) {
+  return el('div', { class: 'preferencias' },
+    el('p', {}, partes.map((p) => (p.url ? linkFora(p.url, {}, p.texto) : p.texto))),
+    previas.map((v) => linkFora(v.url, { class: 'previa' },
+      v.imagem && el('img', { src: v.imagem, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (evento) => evento.target.remove() }),
+      el('span', {}, el('b', {}, v.titulo), el('small', {}, v.site)))));
+}
+
+function editarPreferencias(s, p, aoSalvar) {
+  const form = formulario(
+    [el('h2', { id: 'dialogo-titulo' }, p.eu ? 'Suas preferências' : `Preferências de ${p.nome}`), campoPreferencias('Texto ou links', 'editar-preferencias', p.preferencias?.texto)],
+    'Salvar',
+    async ({ preferencias }) => {
+      const novo = await api('PUT', `/sorteios/${s.id}/participantes/${p.id}/preferencias`, { preferencias });
+      dialogo.close();
+      aoSalvar(novo);
+    });
+  const dialogo = el('dialog', { 'aria-labelledby': 'dialogo-titulo' }, form,
+    el('button', { class: 'botao leve', type: 'button', onclick: () => dialogo.close() }, 'Voltar'));
+  dialogo.addEventListener('close', () => dialogo.remove());
+  document.body.append(dialogo);
+  dialogo.showModal();
+}
+
 const campoEmail = () =>
   meuEmail ? null : campo('Seu email', 'email', { type: 'email', autocomplete: 'email', inputmode: 'email', maxlength: 254 });
 
@@ -169,7 +202,7 @@ async function executar(acao) {
   if (acao.tipo === 'criar') {
     const sorteio = await api('POST', '/sorteios', acao.dados);
     await ir(`/s/${sorteio.id}`, true);
-    avisar('Sorteio criado. Agora mande o link para o grupo.');
+    avisar(LOCAL ? 'Sorteio criado. Agora adicione as pessoas.' : 'Sorteio criado. Agora mande o link para o grupo.');
   } else if (acao.tipo === 'participar') {
     await api('POST', `/sorteios/${acao.id}/participantes`, acao.dados);
     await ir(`/s/${acao.id}`, true);
@@ -247,13 +280,13 @@ async function telaInicio(vez) {
   mostrar('', true,
     el('div', { class: 'pilha chamada' },
       el('h1', {}, 'Quem você vai tirar este ano?'),
-      el('p', {}, 'Entre em um sorteio da lista ou crie o seu. O resultado chega por email.'),
+      el('p', {}, LOCAL ? 'Crie o sorteio e adicione o nome e o email de cada pessoa. O resultado chega por email.' : 'Entre em um sorteio da lista ou crie o seu. O resultado chega por email.'),
       abertos.length > 0 && botaoCriar()),
     el('div', { class: 'pilha-campos' },
       abertos.length
         ? el('section', { class: 'pilha' }, el('h2', {}, 'Sorteios abertos'), el('ul', { class: 'pilha' }, abertos.map(bilhete)))
         : el('section', { class: 'vazio' }, icone('bilhete'), el('h2', {}, 'Nenhum sorteio aberto'),
-            el('p', { class: 'discreto' }, 'Crie o primeiro e mande o link para o grupo.'), botaoCriar()),
+            el('p', { class: 'discreto' }, LOCAL ? 'Crie o primeiro e adicione as pessoas.' : 'Crie o primeiro e mande o link para o grupo.'), botaoCriar()),
       feitos.length > 0 && el('section', { class: 'pilha' }, el('h2', {}, 'Seus sorteios já feitos'), el('ul', { class: 'pilha' }, feitos.map(bilhete)))));
 }
 
@@ -262,12 +295,13 @@ function telaCriar() {
     [
       campo('Nome do sorteio', 'nome', { maxlength: 60, autocomplete: 'off', placeholder: 'Ex.: Família Silva' }),
       campo('Seu nome', 'seuNome', { maxlength: 40, autocomplete: 'name' }),
+      campoPreferencias('Suas preferências (opcional)'),
       campoEmail(),
       el('label', { class: 'marcar' }, el('input', { type: 'checkbox', name: 'participar', checked: true }), 'Também vou participar'),
     ].filter(Boolean),
     meuEmail ? 'Criar sorteio' : 'Validar email',
-    ({ email, nome, seuNome, participar }) =>
-      validarEFazer(email, { tipo: 'criar', dados: { nome, seuNome, participar: Boolean(participar) } }));
+    ({ email, nome, seuNome, preferencias, participar }) =>
+      validarEFazer(email, { tipo: 'criar', dados: { nome, seuNome, preferencias, participar: Boolean(participar) } }));
   mostrar('Criar sorteio', false, cabecalho('Criar sorteio', 'Você será a pessoa responsável por sortear.'), form);
   usarRascunho(form);
 }
@@ -288,18 +322,20 @@ async function compartilhar(s) {
 
 const ENVIO = { pendente: 'Aguardando envio', enviado: 'Enviado', falhou: 'Não foi enviado' };
 
-function listaPessoas(s, agir) {
+function listaPessoas(s, agir, aoSalvar) {
   const feito = s.status === 'sorteado';
   return el('ul', { class: 'pessoas' }, s.participantes.map((p) => {
     const falhou = p.envio === 'falhou';
     const detalhe = feito && p.envio ? (falhou ? `${ENVIO.falhou} para ${p.email}` : ENVIO[p.envio]) : p.email;
     const remover = () => agir(
       p.eu ? 'Sair do sorteio?' : `Remover ${p.nome}?`,
-      p.eu ? 'Você pode entrar de novo enquanto o sorteio estiver aberto.' : 'A pessoa pode entrar de novo pelo link enquanto o sorteio estiver aberto.',
+      s.podeAdicionar ? 'Você pode adicionar de novo enquanto o sorteio estiver aberto.' : p.eu ? 'Você pode entrar de novo enquanto o sorteio estiver aberto.' : 'A pessoa pode entrar de novo pelo link enquanto o sorteio estiver aberto.',
       p.eu ? 'Sair do sorteio' : 'Remover',
       () => api('DELETE', `/sorteios/${s.id}/participantes/${p.id}`));
     return el('li', {},
-      el('div', {}, el('strong', {}, p.eu ? `${p.nome} (você)` : p.nome), detalhe && el('small', { class: falhou ? 'falhou' : '' }, detalhe)),
+      el('div', {}, el('strong', {}, p.eu ? `${p.nome} (você)` : p.nome), detalhe && el('small', { class: falhou ? 'falhou' : '' }, detalhe),
+        p.preferencias && verPreferencias(p.preferencias),
+        (s.souResponsavel || p.eu) && el('button', { class: 'link', type: 'button', 'aria-label': `${p.preferencias ? 'Editar' : 'Adicionar'} preferências de ${p.nome}`, onclick: () => editarPreferencias(s, p, aoSalvar) }, p.preferencias ? 'Editar preferências' : 'Adicionar preferências')),
       feito
         ? p.envio === 'enviado' && icone('certo')
         : (s.souResponsavel || p.eu) && el('button', { class: 'icone', type: 'button', 'aria-label': p.eu ? 'Sair do sorteio' : `Remover ${p.nome}`, onclick: remover }, icone('x')));
@@ -332,10 +368,10 @@ function desenharSorteio(s, vez) {
 
   const faixa = el('div', { class: 'faixa' },
     el('div', {}, feito ? 'Sorteado' : 'Sorteio aberto', el('b', {}, s.id)),
-    !feito && el('button', { type: 'button', onclick: () => compartilhar(s) }, icone('enviar'), 'Enviar link'));
+    !feito && !LOCAL && el('button', { type: 'button', onclick: () => compartilhar(s) }, icone('enviar'), 'Enviar link'));
 
   const pessoas = el('section', { class: 'pilha' }, el('h2', {}, feito && s.souResponsavel ? 'Emails' : contar(total)),
-    total ? listaPessoas(s, agir) : el('p', { class: 'discreto' }, 'Ninguém entrou ainda.'));
+    total ? listaPessoas(s, agir, (novo) => { if (vez === navegacao) desenharSorteio(novo, vez); }) : el('p', { class: 'discreto' }, 'Ninguém entrou ainda.'));
 
   if (feito) {
     const falta = s.participantes.some((p) => p.envio && p.envio !== 'enviado');
@@ -345,22 +381,37 @@ function desenharSorteio(s, vez) {
       catch (erro) { avisar(erro.message); desenharSorteio(s, vez); }
     };
     let texto = 'Este sorteio já aconteceu.';
-    if (s.participo) texto = 'O nome de quem você tirou foi enviado para o seu email. Se não achar, olhe no spam.';
+    if (s.participo) texto = 'O nome de quem você tirou foi enviado para o seu email. Se não achar, olhe no spam ou veja aqui embaixo.';
     if (s.souResponsavel) {
       texto = s.enviando ? 'Enviando os emails. Pode levar alguns segundos.'
         : falta ? 'Alguns emails não foram enviados. O resultado do sorteio continua o mesmo.'
-        : 'Cada pessoa recebeu só o nome de quem tirou. Nem você vê o resultado.';
+        : 'Cada pessoa recebeu o nome e as preferências de quem tirou. Nem você vê o resultado dos outros.';
     }
-    mostrar(s.nome, false, cabecalho(s.souResponsavel ? 'Sorteio feito!' : s.nome, texto), faixa, pessoas,
+    const meu = s.tirei && el('details', { class: 'tirei' },
+      el('summary', {}, 'Ver quem eu tirei'),
+      el('strong', {}, s.tirei.nome),
+      s.tirei.preferencias ? verPreferencias(s.tirei.preferencias) : el('p', { class: 'discreto' }, 'Ainda não informou preferências.'));
+    const entrar = !meuEmail && el('a', { class: 'botao', href: `/entrar?volta=/s/${s.id}` }, 'Entrar para ver quem você tirou');
+    mostrar(s.nome, false, cabecalho(s.souResponsavel ? 'Sorteio feito!' : s.nome, texto), faixa, meu, entrar, pessoas,
       s.souResponsavel && falta && !s.enviando && el('button', { class: 'botao', type: 'button', onclick: reenviar }, 'Enviar de novo os que faltam'));
     if (s.enviando && s.souResponsavel) setTimeout(() => { if (vez === navegacao) telaSorteio(vez, s.id).catch((e) => avisar(e.message)); }, 1500);
     return;
   }
 
-  const entrada = !s.participo && formulario(
-    [el('h2', {}, 'Participar'), campo('Seu nome', 'nome', { maxlength: 40, autocomplete: 'name' }), campoEmail()].filter(Boolean),
+  const adicao = s.podeAdicionar && formulario(
+    [el('h2', {}, 'Adicionar pessoa'), campo('Nome', 'nome', { maxlength: 40, autocomplete: 'off' }), campo('Email', 'email', { type: 'email', autocomplete: 'off', inputmode: 'email', maxlength: 254 }), campoPreferencias('Preferências (opcional)')],
+    'Adicionar',
+    async ({ nome, email, preferencias }) => {
+      const novo = await api('POST', `/sorteios/${s.id}/participantes`, { nome, email, preferencias });
+      if (vez !== navegacao) return;
+      desenharSorteio(novo, vez);
+      document.getElementById('nome').focus();
+    });
+
+  const entrada = !s.participo && !s.podeAdicionar && formulario(
+    [el('h2', {}, 'Participar'), campo('Seu nome', 'nome', { maxlength: 40, autocomplete: 'name' }), campoPreferencias('Suas preferências (opcional)'), campoEmail()].filter(Boolean),
     meuEmail ? 'Entrar no sorteio' : 'Validar email e entrar',
-    ({ nome, email }) => validarEFazer(email, { tipo: 'participar', id: s.id, dados: { nome } }));
+    ({ nome, email, preferencias }) => validarEFazer(email, { tipo: 'participar', id: s.id, dados: { nome, preferencias } }));
 
   const acoes = s.souResponsavel && el('div', { class: 'pilha' },
     total < 3 && el('p', {}, `Para sortear, ${3 - total === 1 ? 'falta 1 pessoa' : `faltam ${3 - total} pessoas`}.`),
@@ -381,7 +432,7 @@ function desenharSorteio(s, vez) {
     : s.participo ? `Você está dentro. Quando ${s.organizador} sortear, o resultado chega no seu email.`
     : `Organizado por ${s.organizador}`;
   mostrar(s.nome, false, cabecalho(s.nome, texto), faixa,
-    s.souResponsavel ? [pessoas, acoes, entrada] : [entrada, pessoas]);
+    s.souResponsavel ? [adicao, pessoas, acoes, entrada] : [entrada, pessoas]);
   if (entrada) usarRascunho(entrada);
 }
 

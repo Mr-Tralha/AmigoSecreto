@@ -10,6 +10,8 @@ Precisa do Node 24.
 2. Copie `backend/.env.example` para `backend/.env` e preencha a conta Gmail (com senha de app)
 3. `npm start` e abra http://localhost:3000
 
+Crie o sorteio, valide o seu email e adicione o nome e o email de cada pessoa. Quem estiver na mesma rede também pode entrar sozinho pelo endereço "Na mesma rede" que aparece no terminal. Cada participante pode ter preferências (texto ou links, com prévia), que vão no email e aparecem no site para quem tirou a pessoa.
+
 Não precisa instalar banco: um Postgres embutido grava em `backend/data/`. Com `EMAIL_MODE=console` nada é enviado e os códigos aparecem no terminal. Testes: `npm test`.
 
 ## Pastas
@@ -20,7 +22,9 @@ Não precisa instalar banco: um Postgres embutido grava em `backend/data/`. Com 
 - `design/amigo-secreto.pen`: telas no Pencil
 - `_versao-antiga/`: código de antes do refactor (não vai para a Vercel)
 
-## Publicar em amigosecreto.hioku.com
+## Publicar em amigosecreto.hioku.com (opcional, para depois)
+
+Publicado, cada pessoa entra pelo link e valida o próprio email.
 
 1. **Neon:** crie um projeto na região de São Paulo (`aws-sa-east-1`) e copie a conexão com "Connection pooling" ligado. As tabelas são criadas sozinhas no primeiro acesso.
 2. **Vercel:** crie o projeto a partir desta pasta e cadastre em Settings > Environment Variables:

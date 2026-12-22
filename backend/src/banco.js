@@ -21,6 +21,8 @@ const TABELAS = `
     envio TEXT CHECK (envio IN ('pendente', 'enviado', 'falhou')),
     UNIQUE (sorteio_id, email)
   );
+  ALTER TABLE participantes ADD COLUMN IF NOT EXISTS preferencias TEXT;
+  ALTER TABLE participantes ADD COLUMN IF NOT EXISTS previas JSONB;
 
   CREATE TABLE IF NOT EXISTS codigos (
     email TEXT PRIMARY KEY,

@@ -6,16 +6,17 @@ const { bancoNeon } = require('../src/banco');
 const { criarApp } = require('../src/app');
 const { sortear } = require('../src/sorteio');
 const { htmlResultado } = require('../src/modelos');
+const { dividir, lerPagina, buscarPrevia, ipPublico } = require('../src/preferencias');
 
 // TESTE_DATABASE_URL roda os mesmos testes pelo driver usado com o Neon (use um banco vazio).
 const url = process.env.TESTE_DATABASE_URL;
-let db, servidor, base, codigos, resultados, falhar;
+let db, servidor, carteiro, base, codigos, resultados, falhar;
 
 beforeEach(async () => {
   codigos = {};
   resultados = [];
   falhar = new Set();
-  const carteiro = {
+  carteiro = {
     enviarCodigo: async ({ email, codigo }) => { codigos[email] = codigo; },
     enviarResultado: async (r) => {
       if (falhar.has(r.email)) throw new Error('caixa inexistente');
@@ -24,10 +25,15 @@ beforeEach(async () => {
   };
   db = url ? bancoNeon(url) : bancoLocal();
   await db.consultar('TRUNCATE sorteios, participantes, codigos, sessoes, limites');
-  const app = criarApp(express(), { db, carteiro, baseUrl: 'http://localhost' });
+  await subir();
+});
+
+async function subir(opcoes) {
+  servidor?.close();
+  const app = criarApp(express(), { db, carteiro, baseUrl: 'http://localhost', previa: async (u) => ({ titulo: `Título <b> ${new URL(u).pathname}`, imagem: 'https://img.com/a.jpg' }), ...opcoes });
   await new Promise((ok) => { servidor = app.listen(0, '127.0.0.1', ok); });
   base = `http://127.0.0.1:${servidor.address().port}/api`;
-});
+}
 afterEach(async () => {
   servidor.closeAllConnections();
   servidor.close();
@@ -85,7 +91,9 @@ test('fluxo completo: criar, participar, sortear e enviar', async () => {
 
   const r = await chamar('POST', `/sorteios/${id}/sortear`, {}, dono);
   assert.equal(r.status, 200);
-  assert.ok(!JSON.stringify(r.corpo).includes('tirou'));
+  assert.ok(['Ana', 'Bia'].includes(r.corpo.tirei.nome));
+  assert.ok(r.corpo.participantes.every((p) => !('tirou_id' in p) && !('tirei' in p)));
+  assert.ok(!('tirei' in (await chamar('GET', `/sorteios/${id}`)).corpo));
   const fim = await esperarEnvio(id, dono);
   assert.ok(fim.participantes.every((p) => p.envio === 'enviado'));
   assert.deepEqual(resultados.map((x) => x.email).sort(), ['ana@x.com', 'bia@x.com', 'del@x.com']);
@@ -187,4 +195,81 @@ test('entradas estranhas viram erro do pedido, não do servidor', async () => {
   assert.equal((await chamar('GET', '/sorteios/%00')).status, 404);
   assert.equal((await chamar('POST', '/codigo', { email: 'a\u0000@x.com' })).status, 400);
   assert.equal((await chamar('POST', '/sorteios', { nome: 'a\u0000b', seuNome: 'Del' }, dono)).status, 201);
+});
+
+test('modo local: quem organiza adiciona as pessoas; publicado, não', async () => {
+  const { id, dono } = await sorteioCom();
+  const rota = `/sorteios/${id}/participantes`;
+  assert.equal((await chamar('POST', rota, { nome: 'Ana', email: 'ana@x.com' }, dono)).status, 403);
+
+  await subir({ responsavelAdiciona: true });
+  assert.equal((await chamar('POST', rota, { nome: 'Ana', email: 'ana@x.com' }, dono)).status, 201);
+  assert.equal((await chamar('POST', rota, { nome: 'Outra', email: 'ANA@x.com' }, dono)).status, 409);
+  assert.equal((await chamar('POST', rota, { nome: 'Leo', email: 'leo@x.com' }, await entrar('bia@x.com'))).status, 403);
+  assert.equal((await chamar('POST', rota, { nome: 'Bia', email: 'bia@x.com' }, dono)).status, 201);
+  assert.equal((await chamar('POST', `/sorteios/${id}/sortear`, {}, dono)).status, 200);
+  await esperarEnvio(id, dono);
+  assert.deepEqual(resultados.map((r) => r.email).sort(), ['ana@x.com', 'bia@x.com', 'del@x.com']);
+});
+
+test('preferências: só a pessoa, quem organiza e quem tirou veem, no site e no email', async () => {
+  const dono = await entrar('del@x.com');
+  const { corpo } = await chamar('POST', '/sorteios', { nome: 'F', seuNome: 'Del', preferencias: 'Crush' }, dono);
+  const rota = `/sorteios/${corpo.id}/participantes`;
+  const ana = await entrar('ana@x.com');
+  const bia = await entrar('bia@x.com');
+  await chamar('POST', rota, { nome: 'Ana', preferencias: 'Gosto <disto>:\nhttps://loja.com/x?a=1&b=2.' }, ana);
+  await chamar('POST', rota, { nome: 'Bia', preferencias: ' ' }, bia);
+  assert.equal((await chamar('POST', rota, { nome: 'Leo', preferencias: 'x'.repeat(1001) }, await entrar('leo@x.com'))).status, 400);
+
+  const ver = async (cookie) => (await chamar('GET', `/sorteios/${corpo.id}`, null, cookie)).corpo;
+  assert.ok(!JSON.stringify(await ver()).includes('Crush'));
+  assert.deepEqual((await ver(bia)).participantes.map((p) => p.preferencias), [undefined, undefined, null]);
+  const [, pAna, pBia] = (await ver(dono)).participantes;
+  assert.equal(pAna.preferencias.previas[0].url, 'https://loja.com/x?a=1&b=2');
+
+  assert.equal((await chamar('PUT', `${rota}/${pAna.id}/preferencias`, { preferencias: 'mal' }, bia)).status, 403);
+  assert.equal((await chamar('PUT', `${rota}/${pBia.id}/preferencias`, { preferencias: 'Kit Kat' }, dono)).status, 200);
+
+  await chamar('POST', `/sorteios/${corpo.id}/sortear`, {}, dono);
+  await esperarEnvio(corpo.id, dono);
+  assert.equal(resultados.length, 3);
+  const textos = { Del: 'Crush', Ana: 'Gosto <disto>:\nhttps://loja.com/x?a=1&b=2.', Bia: 'Kit Kat' };
+  for (const r of resultados) {
+    assert.equal(r.preferencias.texto, textos[r.tirou]);
+    const { tirei } = await ver({ Del: dono, Ana: ana, Bia: bia }[r.nome]);
+    assert.equal(tirei.nome, r.tirou);
+    assert.equal(tirei.preferencias.texto, textos[r.tirou]);
+  }
+  const html = htmlResultado(resultados.find((r) => r.tirou === 'Ana'));
+  assert.ok(html.includes('Gosto &lt;disto&gt;:<br>') && html.includes('href="https://loja.com/x?a=1&amp;b=2"'));
+  assert.ok(html.includes('Título &lt;b&gt;') && html.includes('src="https://img.com/a.jpg"'));
+
+  // Mudou depois do sorteio: quem tirou vê a versão nova.
+  await chamar('PUT', `${rota}/${pAna.id}/preferencias`, { preferencias: 'Mudei' }, ana);
+  const quem = resultados.find((r) => r.tirou === 'Ana').nome;
+  assert.equal((await ver({ Del: dono, Bia: bia }[quem])).tirei.preferencias.texto, 'Mudei');
+});
+
+test('links no texto e leitura da página', () => {
+  assert.deepEqual(dividir('só texto'), [{ texto: 'só texto' }]);
+  assert.deepEqual(dividir('(www.a.com/x), fim'), [{ texto: '(' }, { texto: 'www.a.com/x', url: 'https://www.a.com/x' }, { texto: '), fim' }]);
+  assert.ok(dividir('javascript:alert(1)').every((p) => !p.url));
+  const url = new URL('https://loja.com/p/1');
+  assert.deepEqual(lerPagina('<meta content="Caf&#233; &amp; cia" property="og:title"><meta property=\'og:image\' content="/f.jpg">', url), { titulo: 'Café & cia', imagem: 'https://loja.com/f.jpg' });
+  assert.deepEqual(lerPagina('<title> Só título </title><meta property="og:image" content="javascript:1">', url), { titulo: 'Só título', imagem: null });
+  assert.equal(lerPagina('nada', url), null);
+});
+
+test('prévia nunca abre endereços deste PC nem da rede', async () => {
+  for (const ip of ['127.0.0.1', '10.1.1.1', '192.168.1.138', '172.24.176.1', '169.254.169.254', '0.0.0.0', '::1', '::ffff:127.0.0.1', 'fe80::1', 'fd00::1']) assert.equal(ipPublico(ip), false, ip);
+  for (const ip of ['8.8.8.8', '2606:4700::1111']) assert.equal(ipPublico(ip), true, ip);
+  const http = require('http');
+  let visitas = 0;
+  const alvo = http.createServer((req, res) => { visitas++; res.end('<title>x</title>'); });
+  await new Promise((ok) => alvo.listen(0, ok));
+  const { port } = alvo.address();
+  for (const u of [`http://localhost:${port}/`, `http://127.0.0.1:${port}/`, 'http://localhost/', 'http://[::1]/', 'http://2130706433/', 'file:///c:/x']) assert.equal(await buscarPrevia(u), null, u);
+  alvo.close();
+  assert.equal(visitas, 0);
 });

@@ -1,6 +1,7 @@
 const nodemailer = require('nodemailer');
 const { htmlCodigo, htmlResultado } = require('./modelos');
 
+// Sem baseUrl (uso local), o email do resultado vai sem link para o site.
 function criarCarteiro({ modo, usuario, senha, baseUrl }) {
   if (modo === 'console') {
     return {
@@ -37,13 +38,13 @@ function criarCarteiro({ modo, usuario, senha, baseUrl }) {
         text: `Seu código é ${codigo}. Ele vale por 10 minutos. Se você não pediu, ignore este email.`,
         html: htmlCodigo({ codigo }),
       }),
-    enviarResultado: ({ email, nome, tirou, sorteioNome, sorteioId }) => {
-      const link = `${baseUrl}/s/${sorteioId}`;
+    enviarResultado: ({ email, nome, tirou, preferencias, sorteioNome, sorteioId }) => {
+      const link = baseUrl && `${baseUrl}/s/${sorteioId}`;
       return enviar({
         to: email,
         subject: `Seu amigo secreto: ${sorteioNome}`,
-        text: `Olá, ${nome}! No sorteio ${sorteioNome} (${sorteioId}) você tirou: ${tirou}. Não conte para ninguém. ${link}`,
-        html: htmlResultado({ nome, tirou, sorteioNome, sorteioId, link }),
+        text: `Olá, ${nome}! No sorteio ${sorteioNome} (${sorteioId}) você tirou: ${tirou}.${preferencias ? `\n\nPreferências de ${tirou}:\n${preferencias.texto}\n\n` : ' '}Não conte para ninguém.${link ? ` ${link}` : ''}`,
+        html: htmlResultado({ nome, tirou, preferencias, sorteioNome, sorteioId, link }),
       });
     },
   };

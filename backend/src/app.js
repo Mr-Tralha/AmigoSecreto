@@ -1,6 +1,7 @@
 const { createHash, randomBytes, randomInt, timingSafeEqual } = require('crypto');
 const express = require('express');
 const pagina = require('./pagina');
+const { dividir, montarPrevias, buscarPrevia } = require('./preferencias');
 const { sortear, gerarId } = require('./sorteio');
 
 const MAX_TENTATIVAS = 5;
@@ -32,8 +33,21 @@ function lerNome(valor, rotulo, max) {
   return nome;
 }
 
+function lerPreferencias(valor) {
+  if (valor == null) return null;
+  if (typeof valor !== 'string') throw new ErroApi(400, 'Confira as preferências.');
+  const texto = valor.replace(/\r\n?/g, '\n').replace(/[^\P{Cc}\n]+/gu, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  if (texto.length > 1000) throw new ErroApi(400, 'Use no máximo 1000 letras nas preferências.');
+  return texto || null;
+}
+
+const verPreferencias = ({ preferencias, previas }) =>
+  preferencias ? { texto: preferencias, partes: dividir(preferencias), previas: previas || [] } : null;
+
+// responsavelAdiciona deixa quem organiza cadastrar os outros sem validação de email.
+// Só para uso local: publicado, permitiria mandar email para qualquer pessoa.
 // segundoPlano mantém o processo vivo até os emails saírem (na Vercel é o waitUntil).
-function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = () => {} }) {
+function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = () => {}, responsavelAdiciona = false, previa = buscarPrevia }) {
   app.disable('x-powered-by');
   app.set('trust proxy', trustProxy);
   const { consultar, transacao } = db;
@@ -42,7 +56,7 @@ function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = (
   app.use((req, res, next) => {
     res.set({
       'Content-Security-Policy':
-        "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'same-origin',
     });
@@ -159,9 +173,18 @@ function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = (
     if (sorteio.status !== 'aberto') throw new ErroApi(409, 'Este sorteio já foi feito.');
   }
 
+  // Abre os links antes da transação, para não segurar o sorteio enquanto o site responde.
+  async function prepararPreferencias(valor, email) {
+    const preferencias = lerPreferencias(valor);
+    const buscar = preferencias && dividir(preferencias).some((p) => p.url) && (await dentroDoLimite(`previa:${email}`, 100));
+    return { preferencias, previas: buscar ? await montarPrevias(preferencias, previa) : [] };
+  }
+
   async function detalhes(id, email) {
     const sorteio = await buscar(consultar, id);
-    const pessoas = await consultar('SELECT id, nome, email, envio FROM participantes WHERE sorteio_id = $1 ORDER BY id', [sorteio.id]);
+    const pessoas = await consultar('SELECT id, nome, email, envio, tirou_id, preferencias, previas FROM participantes WHERE sorteio_id = $1 ORDER BY id', [sorteio.id]);
+    const eu = email && pessoas.find((p) => p.email === email);
+    const tirei = sorteio.status === 'sorteado' && eu && pessoas.find((p) => p.id === eu.tirou_id);
     const souResponsavel = Boolean(email) && sorteio.organizador_email === email;
     return {
       id: sorteio.id,
@@ -169,26 +192,32 @@ function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = (
       organizador: sorteio.organizador_nome,
       status: sorteio.status,
       souResponsavel,
-      participo: Boolean(email) && pessoas.some((p) => p.email === email),
+      participo: Boolean(eu),
+      // Só a própria pessoa recebe quem ela tirou.
+      ...(tirei && { tirei: { nome: tirei.nome, preferencias: verPreferencias(tirei) } }),
       enviando: sorteio.enviando,
+      podeAdicionar: souResponsavel && responsavelAdiciona,
       // Emails e situação do envio só aparecem para quem organiza.
       participantes: pessoas.map((p) => ({
         id: p.id,
         nome: p.nome,
-        eu: Boolean(email) && p.email === email,
+        eu: p === eu,
+        ...((souResponsavel || p === eu) && { preferencias: verPreferencias(p) }),
         ...(souResponsavel && { email: p.email, envio: p.envio }),
       })),
     };
   }
 
-  async function adicionar(q, sorteioId, nome, email) {
+  async function adicionar(q, sorteioId, { nome, email, preferencias, previas }, porOutro = false) {
     const pessoas = await q('SELECT nome, email FROM participantes WHERE sorteio_id = $1', [sorteioId]);
-    if (pessoas.some((p) => p.email === email)) throw new ErroApi(409, 'Você já está neste sorteio.');
+    if (pessoas.some((p) => p.email === email)) {
+      throw new ErroApi(409, porOutro ? 'Este email já está neste sorteio.' : 'Você já está neste sorteio.');
+    }
     if (pessoas.some((p) => p.nome.toLocaleLowerCase('pt-BR') === nome.toLocaleLowerCase('pt-BR'))) {
       throw new ErroApi(409, `Já tem ${nome} neste sorteio. Use também o sobrenome.`);
     }
     if (pessoas.length >= MAX_PARTICIPANTES) throw new ErroApi(409, 'Este sorteio está cheio.');
-    await q('INSERT INTO participantes (sorteio_id, nome, email) VALUES ($1, $2, $3)', [sorteioId, nome, email]);
+    await q('INSERT INTO participantes (sorteio_id, nome, email, preferencias, previas) VALUES ($1, $2, $3, $4, $5)', [sorteioId, nome, email, preferencias, JSON.stringify(previas)]);
   }
 
   const RESUMO = `
@@ -215,6 +244,7 @@ function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = (
     if (!(await dentroDoLimite(`criar:${req.email}`, 10))) {
       throw new ErroApi(429, 'Você criou muitos sorteios. Tente mais tarde.');
     }
+    const gostos = await prepararPreferencias(req.body.preferencias, req.email);
     const id = await transacao(async (q) => {
       let novo;
       do {
@@ -224,7 +254,7 @@ function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = (
           [gerarId(), nome, seuNome, req.email]
         );
       } while (!novo);
-      if (req.body.participar !== false) await adicionar(q, novo.id, seuNome, req.email);
+      if (req.body.participar !== false) await adicionar(q, novo.id, { nome: seuNome, email: req.email, ...gostos });
       return novo.id;
     });
     res.status(201).json(await detalhes(id, req.email));
@@ -245,11 +275,18 @@ function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = (
   });
 
   api.post('/sorteios/:id/participantes', autenticado, async (req, res) => {
-    const nome = lerNome(req.body.nome, 'o seu nome', 40);
+    const porOutro = req.body.email !== undefined;
+    const nome = lerNome(req.body.nome, porOutro ? 'o nome' : 'o seu nome', 40);
+    const email = porOutro ? lerEmail(req.body.email) : req.email;
+    const gostos = await prepararPreferencias(req.body.preferencias, req.email);
     await transacao(async (q) => {
       const sorteio = await buscar(q, req.params.id, true);
       exigirAberto(sorteio);
-      await adicionar(q, sorteio.id, nome, req.email);
+      if (porOutro) {
+        exigirResponsavel(sorteio, req.email);
+        if (!responsavelAdiciona) throw new ErroApi(403, 'Cada pessoa precisa entrar com o próprio email.');
+      }
+      await adicionar(q, sorteio.id, { nome, email, ...gostos }, porOutro);
     });
     res.status(201).json(await detalhes(req.params.id, req.email));
   });
@@ -267,6 +304,20 @@ function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = (
     res.json(await detalhes(req.params.id, req.email));
   });
 
+  // Vale também depois do sorteio: quem tirou a pessoa vê a versão nova no site.
+  api.put('/sorteios/:id/participantes/:pessoa/preferencias', autenticado, async (req, res) => {
+    const pessoaId = /^\d{1,9}$/.test(req.params.pessoa) ? Number(req.params.pessoa) : 0;
+    const gostos = await prepararPreferencias(req.body.preferencias, req.email);
+    await transacao(async (q) => {
+      const sorteio = await buscar(q, req.params.id, true);
+      const [pessoa] = await q('SELECT id, email FROM participantes WHERE id = $1 AND sorteio_id = $2', [pessoaId, sorteio.id]);
+      if (!pessoa) throw new ErroApi(404, 'Essa pessoa não está mais no sorteio.');
+      if (pessoa.email !== req.email) exigirResponsavel(sorteio, req.email);
+      await q('UPDATE participantes SET preferencias = $1, previas = $2 WHERE id = $3', [gostos.preferencias, JSON.stringify(gostos.previas), pessoa.id]);
+    });
+    res.json(await detalhes(req.params.id, req.email));
+  });
+
   // ---------- Sortear e enviar ----------
 
   // enviando_ate é uma reserva curta, renovada a cada email. Se o servidor cair
@@ -275,7 +326,7 @@ function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = (
 
   async function enviarPendentes(sorteio) {
     const fila = await consultar(
-      `SELECT p.id, p.nome, p.email, t.nome AS tirou FROM participantes p
+      `SELECT p.id, p.nome, p.email, t.nome AS tirou, t.preferencias, t.previas FROM participantes p
        JOIN participantes t ON t.id = p.tirou_id
        WHERE p.sorteio_id = $1 AND p.envio = 'pendente' ORDER BY p.id`,
       [sorteio.id]
@@ -285,7 +336,7 @@ function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = (
         let envio = 'enviado';
         try {
           await carteiro.enviarResultado({
-            email: p.email, nome: p.nome, tirou: p.tirou, sorteioNome: sorteio.nome, sorteioId: sorteio.id,
+            email: p.email, nome: p.nome, tirou: p.tirou, preferencias: verPreferencias(p), sorteioNome: sorteio.nome, sorteioId: sorteio.id,
           });
         } catch (erro) {
           envio = 'falhou';

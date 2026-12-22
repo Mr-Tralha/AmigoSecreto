@@ -1,4 +1,5 @@
 // Servidor para rodar no PC, com um Postgres embutido gravado em backend/data/.
+const os = require('os');
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
 
@@ -18,8 +19,16 @@ criarApp(app, {
     modo: process.env.EMAIL_MODE || 'gmail',
     usuario: process.env.REMETENTE_EMAIL,
     senha: process.env.REMETENTE_SENHA,
-    baseUrl,
   }),
   baseUrl,
+  responsavelAdiciona: true,
 });
-app.listen(porta, () => console.log(`Amigo Secreto rodando em ${baseUrl}`));
+app.listen(porta, () => {
+  console.log(`Amigo Secreto rodando em ${baseUrl}`);
+  for (const [nome, enderecos] of Object.entries(os.networkInterfaces())) {
+    if (nome.startsWith('vEthernet')) continue; // redes virtuais do WSL e Hyper-V
+    for (const { family, internal, address } of enderecos) {
+      if (family === 'IPv4' && !internal) console.log(`Na mesma rede: http://${address}:${porta}`);
+    }
+  }
+});
