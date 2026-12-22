@@ -277,17 +277,26 @@ async function telaInicio(vez) {
   if (vez !== navegacao) return;
   const botaoCriar = () => el('a', { class: 'botao', href: '/criar' }, icone('mais'), 'Criar sorteio');
 
+  const temAlgum = abertos.length + feitos.length > 0;
+  const porId = formulario(
+    [el('h2', {}, 'Recebeu um ID?'), campo('ID do sorteio', 'id', { maxlength: 12, autocomplete: 'off', autocapitalize: 'characters', pattern: '\\s*[A-Za-z0-9]+\\s*', title: 'Só letras e números' })],
+    'Abrir sorteio',
+    ({ id }) => ir(`/s/${id.trim().toUpperCase()}`));
+
   mostrar('', true,
     el('div', { class: 'pilha chamada' },
       el('h1', {}, 'Quem você vai tirar este ano?'),
-      el('p', {}, LOCAL ? 'Crie o sorteio e adicione o nome e o email de cada pessoa. O resultado chega por email.' : 'Entre em um sorteio da lista ou crie o seu. O resultado chega por email.'),
-      abertos.length > 0 && botaoCriar()),
+      el('p', {}, LOCAL ? 'Crie o sorteio e adicione o nome e o email de cada pessoa. O resultado chega por email.' : 'Crie um sorteio e mande o link para o grupo. O resultado chega por email.'),
+      temAlgum && botaoCriar()),
     el('div', { class: 'pilha-campos' },
-      abertos.length
-        ? el('section', { class: 'pilha' }, el('h2', {}, 'Sorteios abertos'), el('ul', { class: 'pilha' }, abertos.map(bilhete)))
-        : el('section', { class: 'vazio' }, icone('bilhete'), el('h2', {}, 'Nenhum sorteio aberto'),
-            el('p', { class: 'discreto' }, LOCAL ? 'Crie o primeiro e adicione as pessoas.' : 'Crie o primeiro e mande o link para o grupo.'), botaoCriar()),
-      feitos.length > 0 && el('section', { class: 'pilha' }, el('h2', {}, 'Seus sorteios já feitos'), el('ul', { class: 'pilha' }, feitos.map(bilhete)))));
+      !temAlgum && el('section', { class: 'vazio' }, icone('bilhete'),
+        el('h2', {}, meuEmail ? 'Você não está em nenhum sorteio' : 'Entre para ver seus sorteios'),
+        el('p', { class: 'discreto' }, meuEmail ? 'Crie o seu ou abra o link que você recebeu.' : 'Só aparecem aqui os sorteios que você organiza ou de que participa.'),
+        !meuEmail && el('a', { class: 'botao', href: '/entrar' }, 'Entrar com meu email'),
+        meuEmail ? botaoCriar() : el('a', { class: 'botao leve', href: '/criar' }, 'Criar sorteio')),
+      abertos.length > 0 && el('section', { class: 'pilha' }, el('h2', {}, 'Seus sorteios abertos'), el('ul', { class: 'pilha' }, abertos.map(bilhete))),
+      feitos.length > 0 && el('section', { class: 'pilha' }, el('h2', {}, 'Seus sorteios já feitos'), el('ul', { class: 'pilha' }, feitos.map(bilhete))),
+      porId));
 }
 
 function telaCriar() {
@@ -349,14 +358,15 @@ async function telaSorteio(vez, id) {
   } catch (erro) {
     if (erro.status !== 404) throw erro;
     if (vez !== navegacao) return;
-    return mostrar('Sorteio não encontrado', false, cabecalho('Sorteio não encontrado', 'Confira o link. O sorteio também pode ter sido cancelado.'), el('a', { class: 'botao', href: '/' }, 'Ver sorteios abertos'));
+    return mostrar('Sorteio não encontrado', false, cabecalho('Sorteio não encontrado', 'Confira o link. O sorteio também pode ter sido cancelado.'), el('a', { class: 'botao', href: '/' }, 'Ir para o início'));
   }
   if (vez === navegacao) desenharSorteio(s, vez);
 }
 
 function desenharSorteio(s, vez) {
   const feito = s.status === 'sorteado';
-  const total = s.participantes.length;
+  const total = s.total;
+  const deDentro = s.souResponsavel || s.participo;
 
   const agir = async (titulo, texto, acao, fazer) => {
     if (!(await confirmar(titulo, texto, acao))) return;
@@ -371,7 +381,8 @@ function desenharSorteio(s, vez) {
     !feito && !LOCAL && el('button', { type: 'button', onclick: () => compartilhar(s) }, icone('enviar'), 'Enviar link'));
 
   const pessoas = el('section', { class: 'pilha' }, el('h2', {}, feito && s.souResponsavel ? 'Emails' : contar(total)),
-    total ? listaPessoas(s, agir, (novo) => { if (vez === navegacao) desenharSorteio(novo, vez); }) : el('p', { class: 'discreto' }, 'Ninguém entrou ainda.'));
+    !deDentro ? el('p', { class: 'discreto' }, 'Os nomes aparecem só para quem participa.')
+    : total ? listaPessoas(s, agir, (novo) => { if (vez === navegacao) desenharSorteio(novo, vez); }) : el('p', { class: 'discreto' }, 'Ninguém entrou ainda.'));
 
   if (feito) {
     const falta = s.participantes.some((p) => p.envio && p.envio !== 'enviado');

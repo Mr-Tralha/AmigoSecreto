@@ -193,12 +193,13 @@ function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = (
       status: sorteio.status,
       souResponsavel,
       participo: Boolean(eu),
+      total: pessoas.length,
       // Só a própria pessoa recebe quem ela tirou.
       ...(tirei && { tirei: { nome: tirei.nome, preferencias: verPreferencias(tirei) } }),
       enviando: sorteio.enviando,
       podeAdicionar: souResponsavel && responsavelAdiciona,
-      // Emails e situação do envio só aparecem para quem organiza.
-      participantes: pessoas.map((p) => ({
+      // Quem só tem o link vê quantas pessoas há, não os nomes. Emails e envio, só quem organiza.
+      participantes: (souResponsavel || eu ? pessoas : []).map((p) => ({
         id: p.id,
         nome: p.nome,
         eu: p === eu,
@@ -226,16 +227,16 @@ function criarApp(app, { db, carteiro, baseUrl, trustProxy = 0, segundoPlano = (
     FROM sorteios s`;
 
   api.get('/sorteios', async (req, res) => {
-    const abertos = await consultar(`${RESUMO} WHERE s.status = 'aberto' ORDER BY s.criado_em DESC LIMIT 100`);
-    const feitos = req.email
+    // Cada pessoa só vê os sorteios que organiza ou de que participa.
+    const meus = req.email
       ? await consultar(
-          `${RESUMO} WHERE s.status = 'sorteado' AND (s.organizador_email = $1
+          `${RESUMO} WHERE s.status <> 'cancelado' AND (s.organizador_email = $1
              OR EXISTS (SELECT 1 FROM participantes p WHERE p.sorteio_id = s.id AND p.email = $1))
-           ORDER BY s.sorteado_em DESC LIMIT 20`,
+           ORDER BY COALESCE(s.sorteado_em, s.criado_em) DESC LIMIT 100`,
           [req.email]
         )
       : [];
-    res.json({ abertos, feitos });
+    res.json({ abertos: meus.filter((s) => s.status === 'aberto'), feitos: meus.filter((s) => s.status === 'sorteado') });
   });
 
   api.post('/sorteios', autenticado, async (req, res) => {

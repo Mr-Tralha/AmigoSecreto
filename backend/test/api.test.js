@@ -85,7 +85,7 @@ test('sortear: ninguém tira a si mesmo e todos são tirados uma vez', () => {
 test('fluxo completo: criar, participar, sortear e enviar', async () => {
   assert.deepEqual((await chamar('GET', '/sorteios')).corpo.abertos, []);
   const { id, dono } = await sorteioCom('Ana', 'Bia');
-  const [aberto] = (await chamar('GET', '/sorteios')).corpo.abertos;
+  const [aberto] = (await chamar('GET', '/sorteios', null, dono)).corpo.abertos;
   assert.equal(aberto.id, id);
   assert.equal(aberto.participantes, 3);
 
@@ -98,7 +98,8 @@ test('fluxo completo: criar, participar, sortear e enviar', async () => {
   assert.ok(fim.participantes.every((p) => p.envio === 'enviado'));
   assert.deepEqual(resultados.map((x) => x.email).sort(), ['ana@x.com', 'bia@x.com', 'del@x.com']);
   assert.deepEqual(resultados.map((x) => x.tirou).sort(), ['Ana', 'Bia', 'Del']);
-  assert.deepEqual((await chamar('GET', '/sorteios')).corpo.abertos, []);
+  const lista = (await chamar('GET', '/sorteios', null, dono)).corpo;
+  assert.deepEqual([lista.abertos.length, lista.feitos.length], [0, 1]);
 
   assert.equal((await chamar('POST', `/sorteios/${id}/sortear`, {}, dono)).status, 409);
   assert.equal((await chamar('POST', `/sorteios/${id}/participantes`, { nome: 'Leo' }, await entrar('leo@x.com'))).status, 409);
@@ -137,6 +138,31 @@ test('só a pessoa responsável sorteia, cancela e vê emails', async () => {
   assert.equal((await chamar('DELETE', `/sorteios/${id}/participantes/${del.id}`, null, ana)).status, 403);
   assert.equal((await chamar('DELETE', `/sorteios/${id}`, null, dono)).status, 200);
   assert.equal((await chamar('GET', `/sorteios/${id}`)).status, 404);
+});
+
+test('cada pessoa só vê os próprios sorteios; com o link, só o básico', async () => {
+  const { id, dono } = await sorteioCom('Ana', 'Bia');
+  const ana = await entrar('ana@x.com');
+  const leo = await entrar('leo@x.com');
+  const listar = async (cookie) => {
+    const { abertos, feitos } = (await chamar('GET', '/sorteios', null, cookie)).corpo;
+    return [abertos.map((s) => s.id), feitos.map((s) => s.id)];
+  };
+  const conferir = async (dentro) => {
+    for (const c of [dono, ana]) assert.deepEqual(await listar(c), dentro);
+    for (const c of [undefined, leo]) {
+      assert.deepEqual(await listar(c), [[], []]);
+      const { corpo } = await chamar('GET', `/sorteios/${id}`, null, c);
+      assert.equal(corpo.total, 3);
+      assert.deepEqual(corpo.participantes, []);
+      assert.ok(!/Ana|Bia|@/.test(JSON.stringify(corpo)));
+    }
+    assert.equal((await chamar('GET', `/sorteios/${id}`, null, ana)).corpo.participantes.length, 3);
+  };
+  await conferir([[id], []]);
+  await chamar('POST', `/sorteios/${id}/sortear`, {}, dono);
+  await esperarEnvio(id, dono);
+  await conferir([[], [id]]);
 });
 
 test('mínimo de 3 pessoas, sem email ou nome repetido', async () => {
